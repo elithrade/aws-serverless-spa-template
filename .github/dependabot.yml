@@ -26,6 +26,10 @@ updates:
       # supports the next major.
       - dependency-name: typescript
         update-types: ['version-update:semver-major']
+      # Types must match the Lambda runtime (Node.js 24). Bump together with
+      # Runtime.NODEJS_* in cdk/src/ServiceStack.ts and engines in package.json.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
