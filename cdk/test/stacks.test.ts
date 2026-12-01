@@ -20,7 +20,7 @@ function synth(overrides: (config: AppConfig) => void = () => undefined) {
   overrides(config);
   const stacks = createStacks(new App(), config, { spaAssetPath });
   return {
-    certificate: Template.fromStack(stacks.certificate),
+    certificate: stacks.certificate && Template.fromStack(stacks.certificate),
     service: Template.fromStack(stacks.service),
     spa: Template.fromStack(stacks.spa),
     stacks,
@@ -30,10 +30,24 @@ function synth(overrides: (config: AppConfig) => void = () => undefined) {
 describe('CertificateStack', () => {
   it('creates a DNS-validated certificate for the SPA domain in us-east-1', () => {
     const { certificate, stacks } = synth();
-    expect(stacks.certificate.region).toBe('us-east-1');
-    certificate.hasResourceProperties('AWS::CertificateManager::Certificate', {
+    expect(stacks.certificate?.region).toBe('us-east-1');
+    certificate!.hasResourceProperties('AWS::CertificateManager::Certificate', {
       DomainName: 'app.example.com',
       ValidationMethod: 'DNS',
+    });
+  });
+
+  it('is skipped when spa.certificateArn is set', () => {
+    const arn =
+      'arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555';
+    const { stacks, spa } = synth((c) => {
+      c.spa.certificateArn = arn;
+    });
+    expect(stacks.certificate).toBeUndefined();
+    spa.hasResourceProperties('AWS::CloudFront::Distribution', {
+      DistributionConfig: Match.objectLike({
+        ViewerCertificate: Match.objectLike({ AcmCertificateArn: arn }),
+      }),
     });
   });
 });
@@ -235,6 +249,23 @@ describe('ServiceStack', () => {
 });
 
 describe('parseConfig', () => {
+  it('only accepts us-east-1 certificate ARNs', () => {
+    const withArn = (certificateArn: string) => ({
+      ...example,
+      spa: { ...example.spa, certificateArn },
+    });
+    expect(() =>
+      parseConfig(
+        withArn('arn:aws:acm:ap-southeast-2:123456789012:certificate/abc-123'),
+      ),
+    ).toThrow(/spa\.certificateArn/);
+    expect(() =>
+      parseConfig(
+        withArn('arn:aws:acm:us-east-1:123456789012:certificate/abc-123'),
+      ),
+    ).not.toThrow();
+  });
+
   it('accepts the example config', () => {
     expect(() => parseConfig(example)).not.toThrow();
   });
