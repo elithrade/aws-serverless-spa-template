@@ -5,7 +5,10 @@ import {
   Stack,
   type StackProps,
 } from 'aws-cdk-lib';
-import type { ICertificate } from 'aws-cdk-lib/aws-certificatemanager';
+import {
+  Certificate,
+  type ICertificate,
+} from 'aws-cdk-lib/aws-certificatemanager';
 import {
   AllowedMethods,
   CachePolicy,
@@ -58,8 +61,11 @@ function handler(event) {
 
 export interface SpaStackProps extends StackProps {
   config: AppConfig;
-  /** Certificate for `spa.domainName`, in us-east-1. */
-  certificate: ICertificate;
+  /**
+   * Certificate for `spa.domainName`, in us-east-1. Omit it to import
+   * `spa.certificateArn` from the config instead.
+   */
+  certificate?: ICertificate;
   /** Directory holding the built SPA (`spa/dist`). */
   spaAssetPath: string;
 }
@@ -71,8 +77,16 @@ export interface SpaStackProps extends StackProps {
 export class SpaStack extends Stack {
   constructor(scope: Construct, id: string, props: SpaStackProps) {
     super(scope, id, { ...props, crossRegionReferences: true });
-    const { config, certificate } = props;
-    const { domainName } = config.spa;
+    const { config } = props;
+    const { domainName, certificateArn } = config.spa;
+    const certificate =
+      props.certificate ??
+      (certificateArn
+        ? Certificate.fromCertificateArn(this, 'Certificate', certificateArn)
+        : undefined);
+    if (!certificate) {
+      throw new Error('SpaStack needs a certificate or spa.certificateArn');
+    }
     const destroy = config.removalPolicy === 'destroy';
 
     const bucket = new Bucket(this, 'Bucket', {

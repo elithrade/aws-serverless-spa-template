@@ -27,6 +27,12 @@ export interface AppConfig {
   spa: {
     domainName: string;
     priceClass: PriceClassName;
+    /**
+     * ARN of an existing us-east-1 ACM certificate for `domainName`. When set,
+     * no us-east-1 stack is deployed, for accounts that can't run
+     * CloudFormation in us-east-1.
+     */
+    certificateArn?: string;
   };
   service: {
     domainName: string;
@@ -112,6 +118,18 @@ export function parseConfig(raw: unknown, source = 'config'): AppConfig {
   if (!PRICE_CLASSES.includes(priceClass as PriceClassName)) {
     errors.push(`spa.priceClass must be one of ${PRICE_CLASSES.join(', ')}`);
   }
+  const certificateArn = spa.certificateArn;
+  if (
+    certificateArn !== undefined &&
+    (typeof certificateArn !== 'string' ||
+      !/^arn:aws:acm:us-east-1:\d{12}:certificate\/[\w-]+$/.test(
+        certificateArn,
+      ))
+  ) {
+    errors.push(
+      'spa.certificateArn must be an ACM certificate ARN in us-east-1 (CloudFront only accepts those)',
+    );
+  }
 
   const service = asObject(root.service, 'service', errors);
   const serviceDomain = str(service, 'domainName', 'service.');
@@ -170,7 +188,11 @@ export function parseConfig(raw: unknown, source = 'config'): AppConfig {
     environment,
     removalPolicy: removalPolicy as AppConfig['removalPolicy'],
     hostedZone: { name: zoneName, id: zoneId as string | undefined },
-    spa: { domainName: spaDomain, priceClass: priceClass as PriceClassName },
+    spa: {
+      domainName: spaDomain,
+      priceClass: priceClass as PriceClassName,
+      certificateArn: certificateArn as string | undefined,
+    },
     service: {
       domainName: serviceDomain,
       logRetentionDays: logRetentionDays as number,

@@ -103,19 +103,20 @@ The Vite dev server proxies `/api/*` to `API_PROXY_TARGET`, the same path CloudF
 cp cdk/config/example.json cdk/config/dev.json
 ```
 
-| Field                      | Meaning                                                                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `account`, `region`        | Where the bucket, API and Lambda go                                                                                                                                            |
-| `appName`, `environment`   | Stack name prefix: `<appName>-<environment>-…`                                                                                                                                 |
-| `removalPolicy`            | `destroy` deletes the bucket and logs on `cdk destroy`; `retain` keeps them. Use `retain` for production.                                                                      |
-| `hostedZone.name`          | Your hosted zone, e.g. `example.com`                                                                                                                                           |
-| `hostedZone.id`            | Optional. With it set, synth skips the zone lookup and runs without AWS credentials.                                                                                           |
-| `spa.domainName`           | e.g. `app.example.com`                                                                                                                                                         |
-| `spa.priceClass`           | `PriceClass_100` (North America and Europe), `PriceClass_200` or `PriceClass_All`                                                                                              |
-| `service.domainName`       | e.g. `api.example.com`                                                                                                                                                         |
-| `service.logRetentionDays` | Lambda log retention; must be a CloudWatch Logs retention value (1, 3, 5, 7, 14, 30, 60, 90, …)                                                                                |
-| `service.auth`             | Optional. `{ "issuer": "https://…/", "audience": ["…"] }` puts a JWT authorizer on `/api/time`, and the Lambda then also requires a `Member` role claim.                       |
-| `service.latencyRouting`   | Optional. `{ "healthCheck": true }` switches the API record to latency-based routing with a Route 53 health check, for running the service in several regions behind one name. |
+| Field                      | Meaning                                                                                                                                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account`, `region`        | Where the bucket, API and Lambda go                                                                                                                                                                                       |
+| `appName`, `environment`   | Stack name prefix: `<appName>-<environment>-…`                                                                                                                                                                            |
+| `removalPolicy`            | `destroy` deletes the bucket and logs on `cdk destroy`; `retain` keeps them. Use `retain` for production.                                                                                                                 |
+| `hostedZone.name`          | Your hosted zone, e.g. `example.com`                                                                                                                                                                                      |
+| `hostedZone.id`            | Optional. With it set, synth skips the zone lookup and runs without AWS credentials.                                                                                                                                      |
+| `spa.domainName`           | e.g. `app.example.com`                                                                                                                                                                                                    |
+| `spa.priceClass`           | `PriceClass_100` (North America and Europe), `PriceClass_200` or `PriceClass_All`                                                                                                                                         |
+| `spa.certificateArn`       | Optional. ARN of an existing us-east-1 ACM certificate for `spa.domainName`. When set, the certificate stack is skipped and nothing deploys to us-east-1, which suits accounts whose policies block CloudFormation there. |
+| `service.domainName`       | e.g. `api.example.com`                                                                                                                                                                                                    |
+| `service.logRetentionDays` | Lambda log retention; must be a CloudWatch Logs retention value (1, 3, 5, 7, 14, 30, 60, 90, …)                                                                                                                           |
+| `service.auth`             | Optional. `{ "issuer": "https://…/", "audience": ["…"] }` puts a JWT authorizer on `/api/time`, and the Lambda then also requires a `Member` role claim.                                                                  |
+| `service.latencyRouting`   | Optional. `{ "healthCheck": true }` switches the API record to latency-based routing with a Route 53 health check, for running the service in several regions behind one name.                                            |
 
 Every file in `cdk/config/` except `example.json` is gitignored, so account IDs and domain names stay out of the repository. So does `cdk.context.json`, where CDK caches lookups.
 
