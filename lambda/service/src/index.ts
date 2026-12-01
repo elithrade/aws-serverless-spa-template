@@ -1,60 +1,54 @@
-import { APIGatewayProxyHandlerV2, APIGatewayProxyResultV2 } from 'aws-lambda';
-import { v4 as createUuid } from 'uuid';
+import { randomUUID } from 'node:crypto';
+import type {
+  APIGatewayProxyHandlerV2,
+  APIGatewayProxyStructuredResultV2,
+} from 'aws-lambda';
 import healthCheck from './healthCheck';
 import timeCheck from './timeCheck';
-import { AsyncRouteHandler } from './types';
+import type { AsyncRouteHandler } from './types';
 
-export const RESPONSE_BASE = {
-  headers: {
-    'Content-Type': 'application/json; charset=utf-8',
-    'access-control-allow-headers': 'accept,authorization,content-type',
-    'access-control-allow-methods': '*',
-    'access-control-allow-origin': '*',
-    'access-control-max-age': 864000,
-  },
-  isBase64Encoded: false,
+// API Gateway adds CORS headers itself (see corsPreflight in ServiceStack).
+const BASE_HEADERS = {
+  'content-type': 'application/json; charset=utf-8',
 };
 
-interface Route {
-  routeKey: string;
-  handler: AsyncRouteHandler;
-}
-
-const routes: Route[] = [
-  { routeKey: 'GET /', handler: healthCheck },
-  { routeKey: 'GET /api/time', handler: timeCheck },
-];
+const routes: Record<string, AsyncRouteHandler> = {
+  'GET /': healthCheck,
+  'GET /api/time': timeCheck,
+};
 
 export const handler: APIGatewayProxyHandlerV2 = async (
   event,
-  context
-): Promise<APIGatewayProxyResultV2> => {
-  const route = routes.find((item) => item.routeKey === event.routeKey);
-  if (route) {
-    try {
-      const response = await route.handler(event, context);
-      return {
-        ...RESPONSE_BASE,
-        ...response,
-        headers: {
-          ...RESPONSE_BASE.headers,
-          ...(response.headers ?? {}),
-        },
-      };
-    } catch (error) {
-      const correlationId = createUuid();
-      console.log(`Failed to handle request: ${JSON.stringify(event)}`);
-      console.log(`Unhandled server error [${correlationId}]: ${error}`);
-      return {
-        ...RESPONSE_BASE,
-        statusCode: 500,
-        body: JSON.stringify({ message: 'Server Error', logId: correlationId }),
-      };
-    }
+  context,
+): Promise<APIGatewayProxyStructuredResultV2> => {
+  const route = routes[event.routeKey];
+  if (!route) {
+    return respond(404, { message: 'Not found' });
   }
-  return {
-    ...RESPONSE_BASE,
-    statusCode: 404,
-    body: JSON.stringify({ message: 'Not found' }),
-  };
+
+  try {
+    const response = await route(event, context);
+    return {
+      ...response,
+      headers: { ...BASE_HEADERS, ...response.headers },
+    };
+  } catch (error) {
+    const logId = randomUUID();
+    console.error(
+      JSON.stringify({
+        message: 'Unhandled error',
+        logId,
+        routeKey: event.routeKey,
+        error: error instanceof Error ? error.stack : String(error),
+      }),
+    );
+    return respond(500, { message: 'Server Error', logId });
+  }
 };
+
+function respond(
+  statusCode: number,
+  body: unknown,
+): APIGatewayProxyStructuredResultV2 {
+  return { statusCode, headers: BASE_HEADERS, body: JSON.stringify(body) };
+}
