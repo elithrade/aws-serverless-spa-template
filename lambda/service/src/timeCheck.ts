@@ -1,26 +1,30 @@
-import {
+import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2,
 } from 'aws-lambda';
 import { getRoles, Roles } from './roles';
 
+/**
+ * Returns the server time. When the API has a JWT authorizer (AUTH_ENABLED),
+ * the caller's token must also carry the Member role.
+ */
 export const timeCheck = async (
-  event: APIGatewayProxyEventV2
+  event: APIGatewayProxyEventV2,
 ): Promise<APIGatewayProxyStructuredResultV2> => {
-  const roles = getRoles(event);
-  if (roles.every((role) => role !== Roles.Member)) {
+  if (
+    process.env.AUTH_ENABLED === 'true' &&
+    !getRoles(event).includes(Roles.Member)
+  ) {
     return {
       statusCode: 403,
       body: JSON.stringify({
-        message: `does not have required role: ${Roles.Member} for time query`,
+        message: `Requires role ${Roles.Member}`,
       }),
     };
   }
   return {
     statusCode: 200,
-    body: JSON.stringify({
-      time: new Date(),
-    }),
+    body: JSON.stringify({ time: new Date().toISOString() }),
   };
 };
 

@@ -1,38 +1,14 @@
 {
   "name": "aws-spa-service",
-  "version": "0.1.0",
-  "description": "An simple web app lambda service",
-  "main": "lib/main.js",
-  "files": [
-    "lib/**/*"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "ssh://git@github.com/elithrade/aws-serverless-spa-template.git",
-    "directory": "lambda/service"
-  },
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "API Lambda behind API Gateway. CDK bundles src/index.ts with esbuild.",
   "scripts": {
-    "build": "webpack --mode production",
-    "build_dev": "webpack --mode development",
-    "lint": "eslint src --ext .ts",
-    "fix": "eslint src --ext .ts --fix",
-    "pretest": "yarn build_dev",
-    "test": "jest"
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
   },
-  "license": "UNLICENSED",
   "devDependencies": {
-    "@types/aws-lambda": "^8.10.77",
-    "@types/jest": "^27.0.3",
-    "@types/uuid": "^8.3.0",
-    "aws-lambda": "^1.0.6",
-    "jest": "^27.0.4",
-    "ts-jest": "^27.0.3",
-    "ts-loader": "^9.2.3",
-    "typescript": "^4.3.4",
-    "webpack": "^5.64.4",
-    "webpack-cli": "^4.7.2"
-  },
-  "dependencies": {
-    "uuid": "^8.3.2"
+    "@types/aws-lambda": "^8.10.164"
   }
 }
