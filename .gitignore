@@ -1,22 +1,28 @@
-# Visual Studio Code
+# Editors
 .vscode
-
-# Vim
+.idea
 *.swp
 *.*~
 
-Source/tags
-
-# NPM
+# Node
 node_modules
-yarn-error.log
+npm-debug.log*
+
+# Build output
+dist
+lib
+coverage
 
 # CDK
 cdk.out
+cdk.context.json
 
-# TypeScript Builds
-dist
-lib
+# Per-environment deployment config (copy cdk/config/example.json)
+cdk/config/*.json
+!cdk/config/example.json
 
-# Tests
-__coverage__
+# Local env files
+.env
+.env.*
+!.env.example
+*.tsbuildinfo

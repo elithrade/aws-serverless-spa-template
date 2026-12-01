@@ -1,1 +1,4 @@
-spa/tests/__coverage__
+package-lock.json
+**/dist
+**/cdk.out
+**/coverage

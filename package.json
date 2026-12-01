@@ -1,23 +1,44 @@
 {
   "name": "aws-serverless-spa-template",
-  "version": "0.1.0",
-  "description": "A template for single-page application using AWS Lambda as service",
+  "version": "0.2.0",
+  "description": "A template for a single-page application on S3 and CloudFront, with an API on API Gateway and Lambda, deployed with AWS CDK",
   "private": true,
-  "scripts": {
-    "build": "yarn workspaces run build",
-    "lint": "yarn workspaces run lint",
-    "fix": "yarn workspaces run fix",
-    "test": "yarn workspaces run test"
-  },
+  "type": "module",
   "repository": {
     "type": "git",
-    "url": "ssh://git@github.com/elithrade/aws-serverless-spa-template.git"
+    "url": "git+ssh://git@github.com/elithrade/aws-serverless-spa-template.git"
   },
   "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24"
+  },
   "workspaces": [
-    "lambda/resources",
     "lambda/service",
     "spa",
     "cdk"
-  ]
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run test --workspaces --if-present",
+    "synth": "npm run build -w spa && npm run synth -w cdk --",
+    "deploy": "npm run build -w spa && npm run deploy -w cdk --",
+    "destroy": "npm run destroy -w cdk --"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
 }
