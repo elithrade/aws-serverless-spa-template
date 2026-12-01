@@ -201,6 +201,77 @@ With `removalPolicy: "retain"`, the S3 bucket and log group survive and must be 
 
 `cdk destroy` doesn't remove what you created with the CLI. Delete the certificate with `aws acm delete-certificate --region us-east-1 --certificate-arn <arn>`. To delete a hosted zone, first remove its records other than NS and SOA, then run `aws route53 delete-hosted-zone --id <zone id>`. If you delegated a subdomain, also remove the NS records at your DNS provider.
 
+## Continuous deployment
+
+`.github/workflows/ci.yml` deploys from GitHub Actions without storing AWS keys. GitHub gives each job a short-lived OIDC token, and AWS exchanges it for temporary credentials for one IAM role.
+
+- **Pull requests** from this repository: after `checks` passes, the `cdk diff (dev)` job posts what a merge would change as a PR comment, with account and domain names redacted. It uses a role that can only assume CDK's read-only lookup role.
+- **Push to `main`**: after `checks` passes, the `deploy (dev)` job waits for approval in the `dev` environment, then runs `npm run deploy -- -c env=dev`.
+
+The deploy jobs rebuild `cdk/config/dev.json` from a secret, and they mask every account ID and domain name from it in the public logs.
+
+### One-time setup
+
+Run these with credentials for the target account. Set `ACCOUNT` and `REPO` (`owner/name`) first. The commands use `${VAR}` braces because zsh treats `$VAR:e` as a modifier.
+
+1. Create the GitHub OIDC provider in IAM (skip this if the account already has one):
+
+   ```sh
+   aws iam create-open-id-connect-provider \
+     --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com
+   ```
+
+2. Create two roles. Each one trusts a single GitHub environment and may only assume CDK's bootstrap roles. Save this as `trust.json`, replacing `<ACCOUNT>`, `<REPO>` and `<ENV>`:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Principal": {
+           "Federated": "arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com"
+         },
+         "Action": "sts:AssumeRoleWithWebIdentity",
+         "Condition": {
+           "StringEquals": {
+             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+             "token.actions.githubusercontent.com:sub": "repo:<REPO>:environment:<ENV>"
+           }
+         }
+       }
+     ]
+   }
+   ```
+
+   | Role            | `<ENV>`    | Bootstrap roles it may assume (`arn:aws:iam::<ACCOUNT>:role/cdk-hnb659fds-<name>-role-<ACCOUNT>-*`) |
+   | --------------- | ---------- | --------------------------------------------------------------------------------------------------- |
+   | `github-deploy` | `dev`      | `deploy`, `file-publishing`, `image-publishing`, `lookup`                                           |
+   | `github-diff`   | `dev-diff` | `lookup`                                                                                            |
+
+   ```sh
+   aws iam create-role --role-name github-deploy --assume-role-policy-document file://trust.json
+   aws iam put-role-policy --role-name github-deploy --policy-name assume-cdk-roles \
+     --policy-document file://permissions.json
+   ```
+
+   Here `permissions.json` allows `sts:AssumeRole` on the bootstrap role ARNs from the table. Repeat both commands for `github-diff` with its own files.
+
+3. Create the GitHub environments. In **Settings → Environments**, create `dev`, add yourself as a required reviewer, and limit deployment branches to `main`. Then create `dev-diff` with no protection rules.
+
+4. Add the secrets and variable to both environments:
+
+   ```sh
+   for env in dev dev-diff; do
+     role=$([ "${env}" = dev ] && echo github-deploy || echo github-diff)
+     gh secret set AWS_ROLE_ARN --env "${env}" --body "arn:aws:iam::${ACCOUNT}:role/${role}"
+     gh secret set CDK_CONFIG_JSON --env "${env}" < cdk/config/dev.json
+     gh variable set AWS_REGION --env "${env}" --body ap-southeast-2
+   done
+   ```
+
+The role ARN and the config are stored as secrets, even though neither is a password, because GitHub masks secrets in the logs of a public repository.
+
 ## Troubleshooting
 
 - **"Your account must be verified before you can add new CloudFront resources"**: AWS restricts CloudFront on some new accounts. Open a free support case (Account and billing → Account), paste the error and its request ID, and deploy again once AWS confirms. The failed stack rolls back cleanly, and CDK replaces it on the next deploy.
