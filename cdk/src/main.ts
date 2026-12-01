@@ -1,33 +1,16 @@
-#!/bin/env node
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { App } from 'aws-cdk-lib';
+import { loadConfig } from './config';
+import { createStacks } from './stacks';
 
-import { App } from '@aws-cdk/core';
-import { ServiceStack } from './ServiceStack';
-import { SpaStack } from './SpaStack';
-
-const app = new App();
-
-const account = app.node.tryGetContext('account');
-if (!account) {
-  throw new Error('AWS account to deploy the stacks is undefined.');
+const spaAssetPath = path.join(import.meta.dirname, '..', '..', 'spa', 'dist');
+if (!existsSync(path.join(spaAssetPath, 'index.html'))) {
+  throw new Error(
+    `No SPA build found at ${spaAssetPath}. Run "npm run build -w spa" first, ` +
+      'or use the root "npm run synth" / "npm run deploy" scripts, which build it for you.',
+  );
 }
 
-const appName =
-  app.node.tryGetContext('appName') ?? 'aws-serverless-spa-template';
-const environment = app.node.tryGetContext('environment') ?? 'dev';
-const region = app.node.tryGetContext('region') ?? 'us-east-1';
-
-const stackPrefix = `${appName}-${region}-${environment}`;
-
-new ServiceStack(app, `${stackPrefix}-service`, {
-  env: {
-    account,
-    region,
-  },
-});
-
-new SpaStack(app, `${stackPrefix}-spa`, {
-  env: {
-    account,
-    region,
-  },
-});
+const app = new App();
+createStacks(app, loadConfig(app), { spaAssetPath });
