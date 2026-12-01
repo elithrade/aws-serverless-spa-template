@@ -1,126 +1,177 @@
-import * as core from '@aws-cdk/core';
-import * as cloudfront from '@aws-cdk/aws-cloudfront';
-import * as origins from '@aws-cdk/aws-cloudfront-origins';
-import * as s3 from '@aws-cdk/aws-s3';
-import * as s3_deployment from '@aws-cdk/aws-s3-deployment';
-import * as certificate_manager from '@aws-cdk/aws-certificatemanager';
-import * as route53 from '@aws-cdk/aws-route53';
-import * as route53_targets from '@aws-cdk/aws-route53-targets';
-import { SpaEdgeFunction } from './SpaEdgeFunction';
-import { StsEdgeFunction } from './StsEdgeFunction';
+import {
+  CfnOutput,
+  Duration,
+  RemovalPolicy,
+  Stack,
+  type StackProps,
+} from 'aws-cdk-lib';
+import type { ICertificate } from 'aws-cdk-lib/aws-certificatemanager';
+import {
+  AllowedMethods,
+  CachePolicy,
+  Distribution,
+  Function as CloudFrontFunction,
+  FunctionCode,
+  FunctionEventType,
+  FunctionRuntime,
+  HeadersFrameOption,
+  HeadersReferrerPolicy,
+  HttpVersion,
+  OriginProtocolPolicy,
+  OriginRequestPolicy,
+  PriceClass,
+  ResponseHeadersPolicy,
+  SecurityPolicyProtocol,
+  ViewerProtocolPolicy,
+  CacheHeaderBehavior,
+  CacheQueryStringBehavior,
+  CacheCookieBehavior,
+} from 'aws-cdk-lib/aws-cloudfront';
+import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
+import { AaaaRecord, ARecord, RecordTarget } from 'aws-cdk-lib/aws-route53';
+import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
+import {
+  BlockPublicAccess,
+  Bucket,
+  BucketEncryption,
+} from 'aws-cdk-lib/aws-s3';
+import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
+import type { Construct } from 'constructs';
+import type { AppConfig } from './config';
+import { hostedZone } from './hostedZone';
 
-export class SpaStack extends core.Stack {
-  constructor(scope: core.Construct, id: string, props?: core.StackProps) {
-    super(scope, id, props);
+/**
+ * Rewrites any request whose last path segment has no `.` to `/index.html`,
+ * so browser-routed paths like `/projects/42` load the app. Requests for
+ * files (`/assets/index-abc.js`) pass through unchanged.
+ */
+export const SPA_ROUTING_FUNCTION = `
+function handler(event) {
+  var request = event.request;
+  var lastSegment = request.uri.substring(request.uri.lastIndexOf('/') + 1);
+  if (lastSegment.indexOf('.') === -1) {
+    request.uri = '/index.html';
+  }
+  return request;
+}
+`;
 
-    const spaContext = this.node.tryGetContext('spa');
-    const serviceContext = this.node.tryGetContext('service');
+export interface SpaStackProps extends StackProps {
+  config: AppConfig;
+  /** Certificate for `spa.domainName`, in us-east-1. */
+  certificate: ICertificate;
+  /** Directory holding the built SPA (`spa/dist`). */
+  spaAssetPath: string;
+}
 
-    const zoneName = spaContext.zoneName;
-    const siteName = spaContext.siteName;
+/**
+ * Private S3 bucket behind CloudFront, with `/api/*` forwarded to the API
+ * domain from ServiceStack.
+ */
+export class SpaStack extends Stack {
+  constructor(scope: Construct, id: string, props: SpaStackProps) {
+    super(scope, id, { ...props, crossRegionReferences: true });
+    const { config, certificate } = props;
+    const { domainName } = config.spa;
+    const destroy = config.removalPolicy === 'destroy';
 
-    console.log('zoneName', zoneName);
-    console.log('siteName', siteName);
-
-    const serviceSiteName = serviceContext.siteName;
-
-    if (
-      typeof zoneName !== 'string' ||
-      typeof siteName !== 'string' ||
-      !siteName.endsWith(zoneName)
-    ) {
-      throw new Error('Invalid configuration of SPA site name.');
-    }
-
-    if (typeof serviceSiteName !== 'string') {
-      throw new Error('Invalid configuration of API site name');
-    }
-
-    const hostedZone = route53.HostedZone.fromLookup(this, 'zone', {
-      domainName: zoneName,
+    const bucket = new Bucket(this, 'Bucket', {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: destroy ? RemovalPolicy.DESTROY : RemovalPolicy.RETAIN,
+      autoDeleteObjects: destroy,
     });
 
-    const cert = new certificate_manager.DnsValidatedCertificate(this, 'cert', {
-      domainName: siteName,
-      hostedZone,
-      region: 'us-east-1',
+    const spaRouting = new CloudFrontFunction(this, 'SpaRouting', {
+      runtime: FunctionRuntime.JS_2_0,
+      code: FunctionCode.fromInline(SPA_ROUTING_FUNCTION),
+      comment: 'Serve index.html for browser-routed paths',
     });
 
-    const bucket = new s3.Bucket(this, 'bucket');
+    const securityHeaders = new ResponseHeadersPolicy(this, 'SecurityHeaders', {
+      securityHeadersBehavior: {
+        strictTransportSecurity: {
+          accessControlMaxAge: Duration.days(730),
+          includeSubdomains: true,
+          preload: true,
+          override: true,
+        },
+        contentTypeOptions: { override: true },
+        frameOptions: { frameOption: HeadersFrameOption.DENY, override: true },
+        referrerPolicy: {
+          referrerPolicy: HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+          override: true,
+        },
+      },
+    });
 
-    const originAccessIdentity = new cloudfront.OriginAccessIdentity(
-      this,
-      'identity',
-      {
-        comment: `${id} access identity`,
-      }
-    );
+    // API responses are not cached (default TTL 0). Authorization has to be
+    // part of a cache policy for CloudFront to forward it, and CloudFront only
+    // allows headers in a cache policy when caching is possible, hence the
+    // 1-second max TTL. It also keeps one user's response from serving another.
+    const apiCachePolicy = new CachePolicy(this, 'ApiCachePolicy', {
+      defaultTtl: Duration.seconds(0),
+      minTtl: Duration.seconds(0),
+      maxTtl: Duration.seconds(1),
+      headerBehavior: CacheHeaderBehavior.allowList('Authorization'),
+      queryStringBehavior: CacheQueryStringBehavior.all(),
+      cookieBehavior: CacheCookieBehavior.none(),
+    });
 
-    bucket.grantRead(originAccessIdentity);
-
-    // If the request does not look like a file
-    // change the uri for the request to `/index.html`.
-    const spaFunction = new SpaEdgeFunction(this, 'spa');
-    // For each response adds headers for strict transport security.
-    const stsFunction = new StsEdgeFunction(this, 'sts');
-
-    const distribution = new cloudfront.Distribution(this, 'distribution', {
-      domainNames: [siteName],
-      certificate: cert,
+    const distribution = new Distribution(this, 'Distribution', {
+      domainNames: [domainName],
+      certificate,
+      defaultRootObject: 'index.html',
+      minimumProtocolVersion: SecurityPolicyProtocol.TLS_V1_2_2025,
+      httpVersion: HttpVersion.HTTP2_AND_3,
+      enableIpv6: true,
+      // Config values match the PriceClass enum values (PriceClass_100, ...).
+      priceClass: config.spa.priceClass as PriceClass,
       defaultBehavior: {
-        origin: new origins.S3Origin(bucket),
-        edgeLambdas: [
+        origin: S3BucketOrigin.withOriginAccessControl(bucket),
+        viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        cachePolicy: CachePolicy.CACHING_OPTIMIZED,
+        responseHeadersPolicy: securityHeaders,
+        functionAssociations: [
           {
-            functionVersion: spaFunction.currentVersion,
-            eventType: cloudfront.LambdaEdgeEventType.ORIGIN_REQUEST,
-          },
-          {
-            functionVersion: stsFunction.currentVersion,
-            eventType: cloudfront.LambdaEdgeEventType.VIEWER_RESPONSE,
+            function: spaRouting,
+            eventType: FunctionEventType.VIEWER_REQUEST,
           },
         ],
       },
       additionalBehaviors: {
         '/api/*': {
-          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
-          cachePolicy: new cloudfront.CachePolicy(this, 'cachePolicy', {
-            defaultTtl: core.Duration.seconds(0),
-            minTtl: core.Duration.seconds(0),
-            maxTtl: core.Duration.seconds(1),
-            headerBehavior: cloudfront.CacheHeaderBehavior.allowList(
-              'Authorization',
-              'Content-Type'
-            ),
+          origin: new HttpOrigin(config.service.domainName, {
+            protocolPolicy: OriginProtocolPolicy.HTTPS_ONLY,
           }),
-          origin: new origins.HttpOrigin(serviceSiteName),
+          viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: AllowedMethods.ALLOW_ALL,
+          cachePolicy: apiCachePolicy,
+          // API Gateway routes on Host, so it must see its own domain name.
+          originRequestPolicy:
+            OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy: securityHeaders,
         },
       },
     });
 
-    new route53.ARecord(this, 'alias', {
-      zone: hostedZone,
-      target: route53.RecordTarget.fromAlias(
-        new route53_targets.CloudFrontTarget(distribution)
-      ),
-      recordName: siteName,
-    });
-    new route53.AaaaRecord(this, 'ipv6Alias', {
-      zone: hostedZone,
-      target: route53.RecordTarget.fromAlias(
-        new route53_targets.CloudFrontTarget(distribution)
-      ),
-      recordName: siteName,
+    const zone = hostedZone(this, config);
+    const target = RecordTarget.fromAlias(new CloudFrontTarget(distribution));
+    new ARecord(this, 'AliasRecord', { zone, recordName: domainName, target });
+    new AaaaRecord(this, 'AliasRecordIpv6', {
+      zone,
+      recordName: domainName,
+      target,
     });
 
-    new s3_deployment.BucketDeployment(this, 'deploy', {
+    new BucketDeployment(this, 'Deploy', {
+      sources: [Source.asset(props.spaAssetPath)],
       destinationBucket: bucket,
       distribution,
-      sources: [s3_deployment.Source.asset('../spa/dist')],
+      memoryLimit: 512,
     });
 
-    new core.CfnOutput(this, 'spaUrl', {
-      exportName: `${id}-url`,
-      value: `https://${siteName}`,
-    });
+    new CfnOutput(this, 'SpaUrl', { value: `https://${domainName}` });
   }
 }

@@ -1,0 +1,19 @@
+{
+  "account": "123456789012",
+  "region": "ap-southeast-2",
+  "appName": "aws-serverless-spa-template",
+  "environment": "example",
+  "removalPolicy": "destroy",
+  "hostedZone": {
+    "name": "example.com",
+    "id": "ZEXAMPLEHOSTEDZONE"
+  },
+  "spa": {
+    "domainName": "app.example.com",
+    "priceClass": "PriceClass_100"
+  },
+  "service": {
+    "domainName": "api.example.com",
+    "logRetentionDays": 30
+  }
+}

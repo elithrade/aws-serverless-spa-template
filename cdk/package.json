@@ -1,58 +1,26 @@
 {
-  "name": "aws-spa-lambda-cdk",
-  "version": "0.1.0",
-  "description": "An example CDK deployed web app",
-  "main": "lib/main.js",
-  "bin": {
-    "aws-spa-lambda-cdk": "lib/main.js"
-  },
-  "repository": {
-    "type": "git",
-    "url": "ssh://git@github.com/elithrade/aws-serverless-spa-template.git",
-    "directory": "cdk"
-  },
+  "name": "aws-spa-cdk",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "CDK app that deploys the SPA, API and DNS",
   "scripts": {
-    "build": "tsc",
-    "synth": "cdk synth",
-    "deploy": "cdk deploy",
-    "destroy": "cdk destroy",
-    "lint": "eslint src --ext .ts",
-    "fix": "eslint src --ext .ts --fix",
     "cdk": "cdk",
-    "test": "echo No unit tests currently implemented for cdk package"
-  },
-  "license": "UNLICENSED",
-  "devDependencies": {
-    "@typescript-eslint/eslint-plugin": "^5.4.0",
-    "@typescript-eslint/parser": "^5.4.0",
-    "aws-cdk": "1.134.0",
-    "eslint": "^8.3.0",
-    "eslint-config-prettier": "^8.3.0",
-    "eslint-config-standard-with-typescript": "^21.0.1",
-    "eslint-plugin-import": "^2.23.4",
-    "eslint-plugin-node": "^11.1.0",
-    "eslint-plugin-prettier": "^4.0.0",
-    "eslint-plugin-promise": "^5.1.0",
-    "prettier": "^2.5.0",
-    "typescript": "^4.3.4"
-  },
-  "peerDependencies": {
-    "@aws-cdk/core": "1.133.0"
+    "synth": "cdk synth",
+    "diff": "cdk diff --all",
+    "deploy": "cdk deploy --all",
+    "destroy": "cdk destroy --all",
+    "bootstrap": "cdk bootstrap",
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@aws-cdk/aws-apigateway": "1.134.0",
-    "@aws-cdk/aws-apigatewayv2": "1.134.0",
-    "@aws-cdk/aws-apigatewayv2-authorizers": "1.134.0",
-    "@aws-cdk/aws-apigatewayv2-integrations": "1.134.0",
-    "@aws-cdk/aws-certificatemanager": "1.134.0",
-    "@aws-cdk/aws-cloudfront": "1.134.0",
-    "@aws-cdk/aws-cloudfront-origins": "1.134.0",
-    "@aws-cdk/aws-iam": "1.134.0",
-    "@aws-cdk/aws-lambda": "1.134.0",
-    "@aws-cdk/aws-route53": "1.134.0",
-    "@aws-cdk/aws-route53-targets": "1.134.0",
-    "@aws-cdk/aws-s3": "1.134.0",
-    "@aws-cdk/aws-s3-deployment": "1.134.0",
-    "@aws-cdk/core": "1.134.0"
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.8.1"
+  },
+  "devDependencies": {
+    "aws-cdk": "^2.1149.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15"
   }
 }

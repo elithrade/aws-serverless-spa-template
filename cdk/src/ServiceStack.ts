@@ -1,135 +1,161 @@
-import * as lambda from '@aws-cdk/aws-lambda';
-import * as core from '@aws-cdk/core';
-import * as apigateway_v2 from '@aws-cdk/aws-apigatewayv2';
-import * as certificate_manager from '@aws-cdk/aws-certificatemanager';
-import * as route53 from '@aws-cdk/aws-route53';
-import * as route53_targets from '@aws-cdk/aws-route53-targets';
-import { determineFullyQualifiedDomainName } from '@aws-cdk/aws-route53/lib/util';
-import { LambdaProxyIntegration } from '@aws-cdk/aws-apigatewayv2-integrations';
-import { CfnHealthCheck } from '@aws-cdk/aws-route53';
-import { HttpJwtAuthorizer } from '@aws-cdk/aws-apigatewayv2-authorizers';
+import path from 'node:path';
+import {
+  CfnOutput,
+  Duration,
+  RemovalPolicy,
+  Stack,
+  type StackProps,
+} from 'aws-cdk-lib';
+import {
+  CorsHttpMethod,
+  DomainName,
+  HttpApi,
+  HttpMethod,
+} from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import {
+  Certificate,
+  CertificateValidation,
+} from 'aws-cdk-lib/aws-certificatemanager';
+import { Architecture, LoggingFormat, Runtime } from 'aws-cdk-lib/aws-lambda';
+import { NodejsFunction, OutputFormat } from 'aws-cdk-lib/aws-lambda-nodejs';
+import { LogGroup, type RetentionDays } from 'aws-cdk-lib/aws-logs';
+import {
+  ARecord,
+  HealthCheck,
+  HealthCheckType,
+  RecordTarget,
+} from 'aws-cdk-lib/aws-route53';
+import { ApiGatewayv2DomainProperties } from 'aws-cdk-lib/aws-route53-targets';
+import type { Construct } from 'constructs';
+import type { AppConfig } from './config';
+import { hostedZone } from './hostedZone';
 
-export class ServiceStack extends core.Stack {
-  constructor(scope: core.Construct, id: string, props?: core.StackProps) {
+const HANDLER_ENTRY = path.join(
+  import.meta.dirname,
+  '..',
+  '..',
+  'lambda',
+  'service',
+  'src',
+  'index.ts',
+);
+
+export interface ServiceStackProps extends StackProps {
+  config: AppConfig;
+}
+
+/**
+ * HTTP API Gateway on a custom domain, backed by one Lambda function that
+ * routes requests by route key. CloudFront forwards `/api/*` here.
+ */
+export class ServiceStack extends Stack {
+  constructor(scope: Construct, id: string, props: ServiceStackProps) {
     super(scope, id, props);
+    const { config } = props;
+    const { domainName, auth, latencyRouting } = config.service;
+    const removalPolicy =
+      config.removalPolicy === 'destroy'
+        ? RemovalPolicy.DESTROY
+        : RemovalPolicy.RETAIN;
 
-    const serviceContext = this.node.tryGetContext('service');
+    const zone = hostedZone(this, config);
 
-    if (!serviceContext) {
-      throw new Error('Missing context "service"');
-    }
-
-    const zoneName = serviceContext.zoneName;
-    const siteName = serviceContext.siteName;
-
-    if (
-      typeof zoneName !== 'string' ||
-      typeof siteName !== 'string' ||
-      !siteName.endsWith(zoneName)
-    ) {
-      throw new Error('Invalid configuration of service site name.');
-    }
-
-    const hostedZone = route53.HostedZone.fromLookup(this, 'zone', {
-      domainName: zoneName,
-    });
-
-    const cert = new certificate_manager.DnsValidatedCertificate(this, 'cert', {
-      domainName: siteName,
-      hostedZone,
-    });
-
-    const domainName = new apigateway_v2.DomainName(this, 'domain_name', {
-      domainName: siteName,
-      certificate: cert,
-    });
-
-    const handler = new lambda.Function(this, 'service', {
-      code: lambda.AssetCode.fromAsset('../lambda/service/lib'),
-      runtime: lambda.Runtime.NODEJS_14_X,
-      handler: 'index.handler',
-    });
-
-    const integration = new LambdaProxyIntegration({ handler });
-
-    const gw = new apigateway_v2.HttpApi(this, 'api', {
-      defaultDomainMapping: {
+    const domain = new DomainName(this, 'DomainName', {
+      domainName,
+      certificate: new Certificate(this, 'Certificate', {
         domainName,
+        validation: CertificateValidation.fromDns(zone),
+      }),
+    });
+
+    const handler = new NodejsFunction(this, 'Handler', {
+      entry: HANDLER_ENTRY,
+      runtime: Runtime.NODEJS_24_X,
+      architecture: Architecture.ARM_64,
+      memorySize: 256,
+      timeout: Duration.seconds(10),
+      loggingFormat: LoggingFormat.JSON,
+      logGroup: new LogGroup(this, 'HandlerLogs', {
+        retention: config.service.logRetentionDays as RetentionDays,
+        removalPolicy,
+      }),
+      environment: {
+        AUTH_ENABLED: String(auth !== undefined),
+        NODE_OPTIONS: '--enable-source-maps',
       },
+      bundling: {
+        format: OutputFormat.ESM,
+        target: 'node24',
+        minify: true,
+        sourceMap: true,
+      },
+    });
+
+    const api = new HttpApi(this, 'Api', {
+      defaultDomainMapping: { domainName: domain },
+      // The SPA calls the API through CloudFront on its own origin, so CORS
+      // only matters for clients that call the API domain directly.
       corsPreflight: {
         allowHeaders: ['Authorization', 'Content-Type', 'Accept'],
-        allowMethods: [apigateway_v2.CorsHttpMethod.ANY],
-        allowOrigins: ['*'],
-        maxAge: core.Duration.days(10),
+        allowMethods: [CorsHttpMethod.ANY],
+        allowOrigins: [`https://${config.spa.domainName}`],
+        maxAge: Duration.days(10),
       },
     });
 
-    const authContext = serviceContext.auth;
-    let authorizer = authContext;
+    const integration = new HttpLambdaIntegration('Integration', handler);
+    const authorizer = auth
+      ? new HttpJwtAuthorizer('JwtAuthorizer', auth.issuer, {
+          jwtAudience: auth.audience,
+        })
+      : undefined;
 
-    if (authContext) {
-      const audience = serviceContext.audience;
-      const issuer = serviceContext.issuer;
-
-      authorizer = new HttpJwtAuthorizer({
-        jwtAudience: [audience],
-        jwtIssuer: issuer,
-      });
-    }
-
-    gw.addRoutes({
-      methods: [apigateway_v2.HttpMethod.GET],
-      path: '/',
-      integration,
-    });
-
-    gw.addRoutes({
-      methods: [apigateway_v2.HttpMethod.GET],
+    api.addRoutes({ path: '/', methods: [HttpMethod.GET], integration });
+    api.addRoutes({
       path: '/api/time',
+      methods: [HttpMethod.GET],
       integration,
       authorizer,
     });
 
-    const alias = new route53_targets.ApiGatewayv2DomainProperties(
-      domainName.regionalDomainName,
-      domainName.regionalHostedZoneId
+    const target = RecordTarget.fromAlias(
+      new ApiGatewayv2DomainProperties(
+        domain.regionalDomainName,
+        domain.regionalHostedZoneId,
+      ),
     );
 
-    const target = route53.RecordTarget.fromAlias(alias);
+    if (latencyRouting) {
+      // Health check against the region's own execute-api endpoint, so a
+      // failing region drops out of DNS without affecting the others.
+      const healthCheck = latencyRouting.healthCheck
+        ? new HealthCheck(this, 'HealthCheck', {
+            type: HealthCheckType.HTTPS,
+            fqdn: `${api.apiId}.execute-api.${this.region}.${this.urlSuffix}`,
+            resourcePath: '/',
+            measureLatency: true,
+            requestInterval: Duration.seconds(30),
+          })
+        : undefined;
 
-    const doHealthCheck = serviceContext.enableHealthChecks === true;
-    const gwStack = core.Stack.of(gw);
-    let healthCheck: CfnHealthCheck | undefined;
-    if (doHealthCheck) {
-      healthCheck = new route53.CfnHealthCheck(this, 'healthCheck', {
-        healthCheckConfig: {
-          fullyQualifiedDomainName: `${gw.apiId}.execute-api.${gwStack.region}.${gwStack.urlSuffix}`,
-          type: 'HTTPS',
-          measureLatency: true,
-          requestInterval: 30,
-        },
-        healthCheckTags: [
-          {
-            key: 'Name',
-            value: id,
-          },
-        ],
+      new ARecord(this, 'AliasRecord', {
+        zone,
+        recordName: domainName,
+        target,
+        region: this.region,
+        setIdentifier: `${config.appName}-${config.environment}-${this.region}`,
+        healthCheck,
+      });
+    } else {
+      new ARecord(this, 'AliasRecord', {
+        zone,
+        recordName: domainName,
+        target,
       });
     }
 
-    new route53.CfnRecordSet(this, 'aRecordSet', {
-      aliasTarget: {
-        dnsName: domainName.regionalDomainName,
-        hostedZoneId: domainName.regionalHostedZoneId,
-        evaluateTargetHealth: true,
-      },
-      name: determineFullyQualifiedDomainName(siteName, hostedZone),
-      hostedZoneId: hostedZone.hostedZoneId,
-      resourceRecords: target.values,
-      type: route53.RecordType.A,
-      region: gwStack.region,
-      setIdentifier: id,
-      healthCheckId: healthCheck?.attrHealthCheckId,
-    });
+    new CfnOutput(this, 'ApiUrl', { value: `https://${domainName}` });
   }
 }
