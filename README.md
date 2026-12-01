@@ -70,16 +70,32 @@ The Vite dev server proxies `/api/*` to `API_PROXY_TARGET`, the same path CloudF
 
 ### Prerequisites
 
-- An AWS account and credentials for it in your shell.
-- A Route 53 public hosted zone for your domain. Both the SPA and API domain names must be inside it.
-- CDK bootstrapped in your region and in us-east-1. Once your config file exists, run:
+- Node.js 24 or later.
+- AWS CLI v2, to sign in. CDK reads the credentials it stores. Follow the [AWS CLI install guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), which also covers verifying the download's signature. On Linux x86_64 without sudo:
 
   ```sh
-  npm run build -w spa
-  npm run bootstrap -w cdk -- -c env=dev
+  curl -fsSLo awscliv2.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+  unzip -q awscliv2.zip
+  ./aws/install --install-dir ~/.local/aws-cli --bin-dir ~/.local/bin
+  aws --version
   ```
 
-  This bootstraps every account and region the app uses.
+- Credentials for the account you deploy to. With IAM Identity Center (SSO):
+
+  ```sh
+  aws configure sso              # creates a named profile
+  export AWS_PROFILE=<profile>
+  aws sso login                  # again whenever the session expires
+  ```
+
+  With access keys, run `aws configure` instead. Check which account you're signed in to with `aws sts get-caller-identity`.
+
+- A Route 53 public hosted zone in that account, for a domain that resolves on the internet. ACM validates the certificates by adding DNS records to it, and both domain names must be inside it. To list your zones with their IDs:
+
+  ```sh
+  aws route53 list-hosted-zones \
+    --query 'HostedZones[?Config.PrivateZone==`false`].[Name,Id]' --output table
+  ```
 
 ### Configure
 
@@ -102,6 +118,17 @@ cp cdk/config/example.json cdk/config/dev.json
 | `service.latencyRouting`   | Optional. `{ "healthCheck": true }` switches the API record to latency-based routing with a Route 53 health check, for running the service in several regions behind one name. |
 
 Every file in `cdk/config/` except `example.json` is gitignored, so account IDs and domain names stay out of the repository. So does `cdk.context.json`, where CDK caches lookups.
+
+### Bootstrap
+
+CDK needs its bootstrap stack in your region and in us-east-1, once per account. After writing your config file:
+
+```sh
+npm run build -w spa
+npm run bootstrap -w cdk -- -c env=dev
+```
+
+This bootstraps every account and region the app uses.
 
 ### Deploy
 
