@@ -96,7 +96,7 @@ jobs:
         # "template" compares templates using only CDK's read-only lookup role.
         run: |
           set -o pipefail
-          npx cdk diff --all -c env=dev --method template --no-color 2>&1 | tee ../diff.txt
+          npx cdk diff -c env=dev --method template --no-color 2>&1 | tee ../diff.txt
         working-directory: cdk
 
       - name: Comment on the PR

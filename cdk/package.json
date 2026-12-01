@@ -7,7 +7,7 @@
   "scripts": {
     "cdk": "cdk",
     "synth": "cdk synth",
-    "diff": "cdk diff --all",
+    "diff": "cdk diff",
     "deploy": "cdk deploy --all",
     "destroy": "cdk destroy --all",
     "bootstrap": "cdk bootstrap",
