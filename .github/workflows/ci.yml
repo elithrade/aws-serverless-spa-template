@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Replace superseded PR runs, but never cancel a run on main mid-deploy.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CDK_DISABLE_CLI_TELEMETRY: 'true'
@@ -49,3 +50,115 @@ jobs:
 
       - name: Synthesize CDK app (example config, no AWS credentials)
         run: npm run synth -- -c env=example -q
+
+  # Posts what a merge would change in the dev account. Runs only for PRs
+  # from this repository: forks get no OIDC token or environment secrets.
+  diff:
+    name: cdk diff (dev)
+    needs: checks
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: dev-diff
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Write deployment config
+        env:
+          CDK_CONFIG_JSON: ${{ secrets.CDK_CONFIG_JSON }}
+        run: |
+          printf '%s' "$CDK_CONFIG_JSON" > cdk/config/dev.json
+          node .github/scripts/config-identifiers.mjs mask
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gh-diff-${{ github.run_id }}
+
+      - run: npm ci
+      - run: npm run build -w spa
+
+      - name: cdk diff
+        # "template" compares templates using only CDK's read-only lookup role.
+        run: |
+          set -o pipefail
+          npx cdk diff --all -c env=dev --method template --no-color 2>&1 | tee ../diff.txt
+        working-directory: cdk
+
+      - name: Comment on the PR
+        if: always() && hashFiles('diff.txt') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          {
+            echo "### cdk diff (dev)"
+            echo
+            echo "Commit ${GITHUB_SHA::7}, job status: ${OUTCOME}. Account and domain names are redacted."
+            echo
+            echo '<details><summary>Show diff</summary>'
+            echo
+            echo '```'
+            grep -v -E 'Bundling asset|index\.mjs|Done in|^\s*$' diff.txt \
+              | node .github/scripts/config-identifiers.mjs redact | head -c 60000
+            echo '```'
+            echo '</details>'
+          } > comment.md
+          gh pr comment "$PR" --edit-last --create-if-none --body-file comment.md
+
+  deploy:
+    name: deploy (dev)
+    needs: checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The dev environment requires a reviewer's approval and only allows main.
+    environment: dev
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Write deployment config
+        env:
+          CDK_CONFIG_JSON: ${{ secrets.CDK_CONFIG_JSON }}
+        run: |
+          printf '%s' "$CDK_CONFIG_JSON" > cdk/config/dev.json
+          node .github/scripts/config-identifiers.mjs mask
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gh-deploy-${{ github.run_id }}
+
+      - run: npm ci
+
+      - name: Deploy
+        run: npm run deploy -- -c env=dev --require-approval never --progress events
