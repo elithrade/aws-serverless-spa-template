@@ -88,7 +88,7 @@ The Vite dev server proxies `/api/*` to `API_PROXY_TARGET`, the same path CloudF
   aws sso login                  # again whenever the session expires
   ```
 
-  With access keys, run `aws configure` instead. Check which account you're signed in to with `aws sts get-caller-identity`.
+  If you sign in to the AWS console with an email and password (no SSO), `aws login --region <your-region>` hands that console session to the CLI. Add `--remote` when no browser can open, as in WSL or over SSH. With access keys, run `aws configure` instead. Check which account you're signed in to with `aws sts get-caller-identity`.
 
 - A Route 53 public hosted zone in that account, for a domain that resolves on the internet. ACM validates the certificates by adding DNS records to it, and both domain names must be inside it. To list your zones with their IDs:
 
@@ -96,6 +96,50 @@ The Vite dev server proxies `/api/*` to `API_PROXY_TARGET`, the same path CloudF
   aws route53 list-hosted-zones \
     --query 'HostedZones[?Config.PrivateZone==`false`].[Name,Id]' --output table
   ```
+
+#### Using a domain registered elsewhere
+
+If your domain's DNS lives with another provider (Cloudflare, GoDaddy and so on), delegate one subdomain to Route 53 and leave the rest of the domain where it is:
+
+```sh
+aws route53 create-hosted-zone --name aws.yourdomain.com \
+  --caller-reference "$(date +%s)" \
+  --query '{Id:HostedZone.Id,NS:DelegationSet.NameServers}'
+```
+
+At your DNS provider, add four `NS` records named `aws`, one for each name server in the output. Once `aws.yourdomain.com` resolves to those name servers, use it as `hostedZone.name`, with names like `app.aws.yourdomain.com` and `api.aws.yourdomain.com`.
+
+### Accounts created with the current AWS sign-up
+
+AWS accounts created through the standard sign-up are now _projects_. Each project is an account inside an organization that AWS manages for you, pinned to one home region chosen from your contact address: `us-east-2`, `eu-north-1` or `ap-southeast-2`. To see your project's region, go to [AWS Settings](https://settings.aws.com) → Projects → Additional info. A service control policy blocks CloudFormation in every other region. That includes us-east-1, where the certificate stack deploys. (See [AWS Regions for your projects](https://docs.aws.amazon.com/accounts/latest/reference/project-regions.html).)
+
+ACM in us-east-1 still works through the API, so request the CloudFront certificate with the CLI and pass its ARN in `spa.certificateArn`. The template then skips the certificate stack and deploys everything to your home region.
+
+```sh
+ZONE_ID=<hosted zone id>
+DOMAIN=app.aws.yourdomain.com
+
+ARN=$(aws acm request-certificate --region us-east-1 \
+  --domain-name "$DOMAIN" --validation-method DNS \
+  --query CertificateArn --output text)
+
+# ACM takes a few seconds to produce the validation record.
+sleep 10
+read -r NAME VALUE < <(aws acm describe-certificate --region us-east-1 \
+  --certificate-arn "$ARN" \
+  --query 'Certificate.DomainValidationOptions[0].ResourceRecord.[Name,Value]' \
+  --output text)
+
+aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" \
+  --change-batch "{\"Changes\":[{\"Action\":\"UPSERT\",\"ResourceRecordSet\":{\"Name\":\"$NAME\",\"Type\":\"CNAME\",\"TTL\":300,\"ResourceRecords\":[{\"Value\":\"$VALUE\"}]}}]}"
+
+aws acm wait certificate-validated --region us-east-1 --certificate-arn "$ARN"
+echo "$ARN"
+```
+
+Set `region` to your home region and `spa.certificateArn` to the printed ARN.
+
+The "Activate advanced features" option in AWS Settings lifts the region limit by making you the organization's administrator. AWS says the change can't be reversed, so the `spa.certificateArn` route is the lighter option for this template.
 
 ### Configure
 
@@ -122,7 +166,7 @@ Every file in `cdk/config/` except `example.json` is gitignored, so account IDs 
 
 ### Bootstrap
 
-CDK needs its bootstrap stack in your region and in us-east-1, once per account. After writing your config file:
+CDK needs its bootstrap stack in your region and in us-east-1, once per account. With `spa.certificateArn` set, it only needs your region. After writing your config file:
 
 ```sh
 npm run build -w spa
@@ -137,7 +181,7 @@ This bootstraps every account and region the app uses.
 npm run deploy -- -c env=dev
 ```
 
-This builds the SPA, bundles the Lambda, and deploys all three stacks in order. The first deploy takes about 5 to 10 minutes, mostly waiting for certificate validation and the CloudFront distribution. To preview changes first, run `npm run synth -- -c env=dev` or `npm run diff -w cdk -- -c env=dev`.
+This builds the SPA, bundles the Lambda, and deploys the stacks in order: all three, or two with `spa.certificateArn` set. The first deploy takes about 5 to 10 minutes, mostly waiting for certificate validation and the CloudFront distribution. To preview changes first, run `npm run synth -- -c env=dev` or `npm run diff -w cdk -- -c env=dev`.
 
 ### Check the deployment
 
@@ -154,3 +198,11 @@ npm run destroy -- -c env=dev
 ```
 
 With `removalPolicy: "retain"`, the S3 bucket and log group survive and must be deleted by hand.
+
+`cdk destroy` doesn't remove what you created with the CLI. Delete the certificate with `aws acm delete-certificate --region us-east-1 --certificate-arn <arn>`. To delete a hosted zone, first remove its records other than NS and SOA, then run `aws route53 delete-hosted-zone --id <zone id>`. If you delegated a subdomain, also remove the NS records at your DNS provider.
+
+## Troubleshooting
+
+- **"Your account must be verified before you can add new CloudFront resources"**: AWS restricts CloudFront on some new accounts. Open a free support case (Account and billing → Account), paste the error and its request ID, and deploy again once AWS confirms. The failed stack rolls back cleanly, and CDK replaces it on the next deploy.
+- **`SSL: no alternative certificate subject name matches` right after the first deploy**: a new API Gateway custom domain takes a minute or two to serve its certificate everywhere. Wait and retry.
+- **CloudFormation `AccessDenied` with "explicit deny in a service control policy"**: the account is limited to certain regions. See [Accounts created with the current AWS sign-up](#accounts-created-with-the-current-aws-sign-up).
