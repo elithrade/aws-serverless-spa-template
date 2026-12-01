@@ -1,16 +1,9 @@
 {
+  "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "outDir": "./lib",
-    "target": "es5",
-    "module": "esnext",
-    "lib": ["es2017", "dom"],
-    "jsx": "react",
-    "noImplicitAny": true,
-    "allowSyntheticDefaultImports": true,
-    "moduleResolution": "node",
-    "declaration": true,
-    "removeComments": true,
-    "esModuleInterop": true
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client", "vitest/config"]
   },
-  "include": ["src/**/*.tsx", "src/**/*.ts"]
+  "include": ["src", "vite.config.ts"]
 }

@@ -1,14 +1,10 @@
-import * as React from 'react';
-import { hot } from 'react-hot-loader';
-import Container from '@mui/material/Container';
-import Typography from '@mui/material/Typography';
-import Box from '@mui/material/Box';
-import Link from '@mui/material/Link';
+import { Box, Container, Link, Typography } from '@mui/material';
 import ProTip from './ProTip';
+import ServerTime from './ServerTime';
 
 function Copyright() {
   return (
-    <Typography variant='body2' color='text.secondary' align='center'>
+    <Typography variant='body2' align='center' sx={{ color: 'text.secondary' }}>
       {'Copyright © '}
       <Link color='inherit' href='https://mui.com/'>
         Your Website
@@ -18,20 +14,21 @@ function Copyright() {
   );
 }
 
-function App() {
+export default function App() {
   return (
     <Container maxWidth='sm'>
       <Box sx={{ my: 4 }}>
         <Typography variant='h4' component='h1' gutterBottom>
-          Create React App v5 example with TypeScript
+          Serverless SPA on AWS
         </Typography>
+        <Typography sx={{ mb: 3 }}>
+          React and Material UI on S3 and CloudFront, with an API on API Gateway
+          and Lambda.
+        </Typography>
+        <ServerTime />
         <ProTip />
         <Copyright />
       </Box>
     </Container>
   );
 }
-
-declare let module: Record<string, unknown>;
-
-export default hot(module)(App);
